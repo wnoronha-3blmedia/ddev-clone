@@ -31,7 +31,7 @@ jobs:
     name: DDEV Addon Best Practices Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Run DDEV addon update checker
         run: curl -fsSL https://ddev.com/s/addon-update-checker.sh | bash
