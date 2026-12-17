@@ -5,7 +5,7 @@ import (
 	"net"
 	"os"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // configLocalOverrides defines the keys we set in config.local.yaml for clones.

@@ -15,9 +15,8 @@ var (
 // GetClient returns a Docker SDK client as a lazy singleton.
 func GetClient() (*dockerclient.Client, error) {
 	clientOnce.Do(func() {
-		dockerClient, clientErr = dockerclient.NewClientWithOpts(
+		dockerClient, clientErr = dockerclient.New(
 			dockerclient.FromEnv,
-			dockerclient.WithAPIVersionNegotiation(),
 		)
 	})
 	return dockerClient, clientErr
