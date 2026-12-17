@@ -1,7 +1,7 @@
 [![add-on registry](https://img.shields.io/badge/DDEV-Add--on_Registry-blue)](https://addons.ddev.com)
-[![tests](https://github.com/civicactions/ddev-clone/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/civicactions/ddev-clone/actions/workflows/tests.yml?query=branch%3Amain)
-[![last commit](https://img.shields.io/github/last-commit/civicactions/ddev-clone)](https://github.com/civicactions/ddev-clone/commits)
-[![release](https://img.shields.io/github/v/release/civicactions/ddev-clone)](https://github.com/civicactions/ddev-clone/releases/latest)
+[![tests](https://github.com/wnoronha-3blmedia/ddev-clone/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/wnoronha-3blmedia/ddev-clone/actions/workflows/tests.yml?query=branch%3Amain)
+[![last commit](https://img.shields.io/github/last-commit/wnoronha-3blmedia/ddev-clone)](https://github.com/wnoronha-3blmedia/ddev-clone/commits)
+[![release](https://img.shields.io/github/v/release/wnoronha-3blmedia/ddev-clone)](https://github.com/wnoronha-3blmedia/ddev-clone/releases/latest)
 
 # ddev-clone
 
@@ -12,13 +12,13 @@ Each clone has its own code copy (via git worktree or directory copy), independe
 ## Installation
 
 ```bash
-ddev add-on get civicactions/ddev-clone
+ddev add-on get wnoronha-3blmedia/ddev-clone
 ```
 
 For global installation (available across all projects):
 
 ```bash
-ddev add-on get --global civicactions/ddev-clone
+ddev add-on get --global wnoronha-3blmedia/ddev-clone
 ```
 
 ## Quick Start
