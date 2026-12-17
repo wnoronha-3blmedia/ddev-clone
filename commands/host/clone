@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#ddev-generated
 ## Description: Clone management (create, list, remove, prune)
 ## Usage: clone [command] [flags]
 ## Example: ddev clone create feature-x\nddev clone list\nddev clone remove feature-x
