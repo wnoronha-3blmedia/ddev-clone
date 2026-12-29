@@ -3,6 +3,7 @@ package volume
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/civicactions/ddev-clone/pkg/docker"
 	"github.com/moby/moby/api/types/container"
@@ -36,11 +37,15 @@ func (t *TarCopyCloner) Name() string {
 }
 
 // CloneVolume copies all data from sourceVol to targetVol using an ephemeral
-// Alpine container that runs: sh -c "cd /source && tar cf - . | (cd /target && tar xf -)"
+// Alpine container that pipes tar from the source mount to the target mount.
 func (t *TarCopyCloner) CloneVolume(ctx context.Context, sourceVol, targetVol string) error {
 	cli, err := docker.GetClient()
 	if err != nil {
 		return fmt.Errorf("failed to get Docker client: %w", err)
+	}
+
+	if !docker.VolumeExists(ctx, sourceVol) {
+		return fmt.Errorf("source volume %q not found", sourceVol)
 	}
 
 	// Create target volume if it does not exist
@@ -60,7 +65,7 @@ func (t *TarCopyCloner) CloneVolume(ctx context.Context, sourceVol, targetVol st
 	createResp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image: alpineImage,
-			Cmd:   []string{"sh", "-c", "cd /source && tar cf - . | (cd /target && tar xf -)"},
+			Cmd:   []string{"sh", "-c", "set -o pipefail; tar -C /source -cf - . | tar -C /target -xf -"},
 		},
 		HostConfig: &container.HostConfig{
 			Binds: []string{
@@ -76,7 +81,10 @@ func (t *TarCopyCloner) CloneVolume(ctx context.Context, sourceVol, targetVol st
 
 	// Ensure container is removed on exit
 	defer func() {
-		_, _ = cli.ContainerRemove(ctx, createResp.ID, client.ContainerRemoveOptions{Force: true})
+		// Use a fresh context so cleanup still works after a timeout.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, _ = cli.ContainerRemove(cleanupCtx, createResp.ID, client.ContainerRemoveOptions{Force: true})
 	}()
 
 	// Start the container
@@ -92,6 +100,9 @@ func (t *TarCopyCloner) CloneVolume(ctx context.Context, sourceVol, targetVol st
 	select {
 	case err := <-waitResult.Error:
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("volume copy cancelled: %w (raise DDEV_CLONE_VOLUME_TIMEOUT if needed)", ctx.Err())
+			}
 			return fmt.Errorf("error waiting for copy container: %w", err)
 		}
 	case result := <-waitResult.Result:
@@ -99,7 +110,7 @@ func (t *TarCopyCloner) CloneVolume(ctx context.Context, sourceVol, targetVol st
 			return fmt.Errorf("volume copy failed with exit code %d", result.StatusCode)
 		}
 	case <-ctx.Done():
-		return fmt.Errorf("volume copy cancelled: %w", ctx.Err())
+		return fmt.Errorf("volume copy cancelled: %w (raise DDEV_CLONE_VOLUME_TIMEOUT if needed)", ctx.Err())
 	}
 
 	return nil

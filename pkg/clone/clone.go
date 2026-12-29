@@ -58,6 +58,26 @@ func Create(opts CreateOptions) error {
 		}
 	}
 
+	// 6b. Determine volumes to clone before creating anything.
+	desc, err := ddev.Describe(opts.SourceProjectName)
+	if err != nil {
+		return fmt.Errorf("failed to describe source project: %w", err)
+	}
+	volumeTimeout, err := getVolumeCopyTimeout()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), volumeTimeout)
+	defer cancel()
+
+	if err := docker.Ping(ctx); err != nil {
+		return err
+	}
+	volumePairs, err := getVolumesToClone(ctx, opts.SourceProjectName, cloneProjectName, desc.DatabaseType, desc.MutagenEnabled)
+	if err != nil {
+		return err
+	}
+
 	// 7. Create code copy
 	branch := opts.Branch
 	if branch == "" {
@@ -99,9 +119,7 @@ func Create(opts CreateOptions) error {
 		}
 	}
 
-	// 8. Write .ddev/config.local.yaml with clone project name and auto-assigned ports
-	// to avoid port conflicts with the source or other clones.
-	// Uses yaml.v3 Node API to preserve any existing comments and structure.
+	// 8. Allocate clone ports to avoid conflicts with the source or other clones.
 	if err := os.MkdirAll(cloneDdevDir, 0755); err != nil {
 		rollback()
 		return fmt.Errorf("failed to create .ddev directory: %w", err)
@@ -114,31 +132,27 @@ func Create(opts CreateOptions) error {
 		return fmt.Errorf("failed to allocate free ports: %w", err)
 	}
 
-	configPath := filepath.Join(cloneDdevDir, "config.local.yaml")
-	fmt.Printf("  Writing .ddev/config.local.yaml with project name '%s'...\n", cloneProjectName)
-	if err := writeConfigLocalYAML(configPath, configLocalOverrides{
+	overrides := configLocalOverrides{
 		Name:              cloneProjectName,
 		HostDBPort:        freePorts[0],
 		HostHTTPSPort:     freePorts[1],
 		HostWebserverPort: freePorts[2],
 		HostMailpitPort:   freePorts[3],
-	}); err != nil {
+	}
+
+	// 9. Carry over untracked local DDEV overrides (secrets, web_environment).
+	if err := copyLocalConfigs(filepath.Join(opts.SourcePath, ".ddev"), cloneDdevDir, overrides); err != nil {
+		rollback()
+		return fmt.Errorf("failed to copy local DDEV config: %w", err)
+	}
+
+	// 10. Apply clone identity to config.local.yaml.
+	configPath := filepath.Join(cloneDdevDir, "config.local.yaml")
+	fmt.Printf("  Writing .ddev/config.local.yaml with project name '%s'...\n", cloneProjectName)
+	if err := writeConfigLocalYAML(configPath, overrides); err != nil {
 		rollback()
 		return fmt.Errorf("failed to write config.local.yaml: %w", err)
 	}
-
-	// 9. Get source project details for volume enumeration
-	desc, err := ddev.Describe(opts.SourceProjectName)
-	if err != nil {
-		rollback()
-		return fmt.Errorf("failed to describe source project: %w", err)
-	}
-
-	// 10. Determine volumes to clone
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	volumePairs := getVolumesToClone(ctx, opts.SourceProjectName, cloneProjectName, desc.DatabaseType, desc.MutagenEnabled)
 
 	// 11. Select volume cloner
 	volCloner := opts.VolumeCloner
@@ -166,7 +180,11 @@ func Create(opts CreateOptions) error {
 	// 13. Clone each volume
 	for _, vp := range volumePairs {
 		fmt.Printf("  Cloning volume %s -> %s...\n", vp.Source, vp.Target)
+		existed := docker.VolumeExists(ctx, vp.Target)
 		if err := volCloner.CloneVolume(ctx, vp.Source, vp.Target); err != nil {
+			if !existed {
+				createdVolumes = append(createdVolumes, vp.Target)
+			}
 			rollback()
 			return fmt.Errorf("failed to clone volume %s: %w", vp.Source, err)
 		}
@@ -341,23 +359,47 @@ func resolveCodeStrategy(sourcePath, strategyName string) (code.CodeStrategy, er
 	}
 }
 
-// getVolumesToClone builds the list of volume pairs to clone.
-func getVolumesToClone(ctx context.Context, sourceProject, cloneProject, dbType string, mutagenEnabled bool) []VolumePair {
-	var pairs []VolumePair
+const defaultVolumeCopyTimeout = 3 * time.Hour
 
-	// DB volume (required — always clone)
-	switch dbType {
-	case "mariadb", "mysql":
-		pairs = append(pairs, VolumePair{
-			Source: sourceProject + "-mariadb",
-			Target: cloneProject + "-mariadb",
-		})
-	case "postgres":
-		pairs = append(pairs, VolumePair{
-			Source: sourceProject + "-postgres",
-			Target: cloneProject + "-postgres",
-		})
+// getVolumeCopyTimeout returns the limit for copying all volumes in one create,
+// overridable with DDEV_CLONE_VOLUME_TIMEOUT.
+func getVolumeCopyTimeout() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv("DDEV_CLONE_VOLUME_TIMEOUT"))
+	if raw == "" {
+		return defaultVolumeCopyTimeout, nil
 	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid DDEV_CLONE_VOLUME_TIMEOUT %q: use a duration such as 90m or 3h", raw)
+	}
+	return d, nil
+}
+
+// dbVolumeSuffix returns the DDEV database volume suffix for a database type.
+func dbVolumeSuffix(dbType string) (string, error) {
+	name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(dbType)), ":")
+	switch name {
+	case "mariadb", "mysql":
+		return "-mariadb", nil
+	case "postgres", "postgresql":
+		return "-postgres", nil
+	default:
+		return "", fmt.Errorf("unknown database type %q reported by ddev describe", dbType)
+	}
+}
+
+// getVolumesToClone builds the list of volume pairs to clone.
+func getVolumesToClone(ctx context.Context, sourceProject, cloneProject, dbType string, mutagenEnabled bool) ([]VolumePair, error) {
+	// DB volume (required — always clone)
+	suffix, err := dbVolumeSuffix(dbType)
+	if err != nil {
+		return nil, err
+	}
+	dbPair := VolumePair{Source: sourceProject + suffix, Target: cloneProject + suffix}
+	if !docker.VolumeExists(ctx, dbPair.Source) {
+		return nil, fmt.Errorf("database volume %q not found; start the source project once before cloning", dbPair.Source)
+	}
+	pairs := []VolumePair{dbPair}
 
 	// Optional volumes — clone if they exist
 	optionals := []VolumePair{
@@ -380,26 +422,30 @@ func getVolumesToClone(ctx context.Context, sourceProject, cloneProject, dbType 
 	composeProject := docker.GetComposeProjectName(sourceProject)
 	cloneCompose := docker.GetComposeProjectName(cloneProject)
 	customVols, err := docker.ListProjectVolumes(ctx, composeProject)
-	if err == nil {
-		knownSources := make(map[string]bool)
-		for _, p := range pairs {
-			knownSources[p.Source] = true
+	if err != nil {
+		return nil, err
+	}
+	knownSources := make(map[string]bool)
+	for _, p := range pairs {
+		knownSources[p.Source] = true
+	}
+	for _, vol := range customVols {
+		if knownSources[vol] {
+			continue
 		}
-		for _, vol := range customVols {
-			if knownSources[vol] {
-				continue
-			}
-			// Map source volume name to clone volume name
-			cloneVol := strings.Replace(vol, composeProject, cloneCompose, 1)
-			if cloneVol == vol {
-				// If no match on compose project prefix, try source project name
-				cloneVol = strings.Replace(vol, sourceProject, cloneProject, 1)
-			}
-			pairs = append(pairs, VolumePair{Source: vol, Target: cloneVol})
+		// Map source volume name to clone volume name
+		cloneVol := strings.Replace(vol, composeProject, cloneCompose, 1)
+		if cloneVol == vol {
+			// If no match on compose project prefix, try source project name
+			cloneVol = strings.Replace(vol, sourceProject, cloneProject, 1)
 		}
+		if cloneVol == vol {
+			return nil, fmt.Errorf("cannot map volume %q to clone %q", vol, cloneProject)
+		}
+		pairs = append(pairs, VolumePair{Source: vol, Target: cloneVol})
 	}
 
-	return pairs
+	return pairs, nil
 }
 
 // copyDdevDir copies the .ddev/ directory from source to clone, skipping

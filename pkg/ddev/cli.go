@@ -20,9 +20,21 @@ func Describe(projectName string) (*DescribeResult, error) {
 		return nil, fmt.Errorf("failed to parse ddev describe output: %w", err)
 	}
 
+	return parseDescribe(raw)
+}
+
+// parseDescribe unmarshals describe output, falling back to dbinfo for
+// database details.
+func parseDescribe(raw json.RawMessage) (*DescribeResult, error) {
 	var result DescribeResult
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal describe result: %w", err)
+	}
+	if result.DatabaseType == "" {
+		result.DatabaseType = result.DBInfo.DatabaseType
+	}
+	if result.DatabaseVersion == "" {
+		result.DatabaseVersion = result.DBInfo.DatabaseVersion
 	}
 	return &result, nil
 }
@@ -114,11 +126,7 @@ func DescribeByPath(projectPath string) (*DescribeResult, error) {
 		return nil, fmt.Errorf("failed to parse ddev describe output: %w", err)
 	}
 
-	var result DescribeResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal describe result: %w", err)
-	}
-	return &result, nil
+	return parseDescribe(raw)
 }
 
 // extractRaw finds the JSON line with level="info" and a non-null raw field,

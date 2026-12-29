@@ -126,10 +126,12 @@ Creates a full recursive copy of the project directory using `otiai10/copy` with
 
 ## How It Works
 
-1. **Code isolation**: Creates a code copy using the selected strategy
-2. **Config override**: Writes `.ddev/config.local.yaml` with the clone's project name
-3. **Volume duplication**: Stops the source DB, copies Docker volumes via tar pipe in Alpine container, restarts source DB
-4. **Project start**: Runs `ddev start` on the clone (handles container creation, networking, etc.)
+1. **Preflight**: Checks the Docker connection and locates the database volume
+2. **Code isolation**: Creates a code copy using the selected strategy
+3. **Local config**: Copies `.ddev/config.local.yaml` and `.ddev/config.*.local.yaml` from the source
+4. **Config override**: Writes `.ddev/config.local.yaml` with the clone's project name
+5. **Volume duplication**: Stops the source DB, copies Docker volumes via tar pipe in Alpine container, restarts source DB
+6. **Project start**: Runs `ddev start` on the clone (handles container creation, networking, etc.)
 
 ## Volumes Cloned
 
@@ -163,6 +165,16 @@ ddev --version
 ### Volume copy takes too long
 
 Large databases may take several minutes. The addon stops only the DB container during copy to minimize downtime.
+
+The copy is limited to 3 hours by default. Override it with `DDEV_CLONE_VOLUME_TIMEOUT`:
+
+```bash
+DDEV_CLONE_VOLUME_TIMEOUT=5h ddev clone create feature-x
+```
+
+### "cannot reach Docker"
+
+The addon uses `DOCKER_HOST` when set and otherwise the active Docker context. Check that `docker context show` points at your Docker provider.
 
 ### Dirty worktree warning on remove
 

@@ -90,3 +90,18 @@ func TestExtractRaw_ListOutput(t *testing.T) {
 		t.Errorf("expected array in raw, got: %s", string(raw))
 	}
 }
+
+func TestParseDescribeDatabase(t *testing.T) {
+	for _, raw := range []string{
+		`{"name":"mysite","database_type":"mysql","database_version":"8.0"}`,
+		`{"name":"mysite","dbinfo":{"database_type":"mysql","database_version":"8.0"}}`,
+	} {
+		got, err := parseDescribe([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.DatabaseType != "mysql" || got.DatabaseVersion != "8.0" {
+			t.Errorf("parseDescribe(%s) = %q %q", raw, got.DatabaseType, got.DatabaseVersion)
+		}
+	}
+}

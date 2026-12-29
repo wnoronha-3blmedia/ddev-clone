@@ -13,7 +13,12 @@ var createCmd = &cobra.Command{
 	Long: `Create a clone of the current DDEV project using code isolation and Docker volume duplication.
 
 Creates a code copy (git worktree or directory copy) at ../<project>-clone-<name>,
-copies all Docker volumes, configures a new DDEV project via config.local.yaml, and starts it.`,
+copies all Docker volumes, configures a new DDEV project via config.local.yaml, and starts it.
+
+Local DDEV overrides (.ddev/config.local.yaml and .ddev/config.*.local.yaml) are carried over.
+
+Environment:
+  DDEV_CLONE_VOLUME_TIMEOUT  Maximum time for copying volumes (default 3h)`,
 	Args: cobra.ExactArgs(1),
 	RunE: runCreate,
 	Example: `  ddev clone create feature-x

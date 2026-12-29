@@ -16,9 +16,16 @@ type DescribeResult struct {
 	Name            string `json:"name"`
 	Status          string `json:"status"`
 	AppRoot         string `json:"approot"`
-	DatabaseType    string `json:"dbinfo_database_type"`
-	DatabaseVersion string `json:"dbinfo_database_version"`
+	DatabaseType    string `json:"database_type"`
+	DatabaseVersion string `json:"database_version"`
 	MutagenEnabled  bool   `json:"mutagen_enabled"`
+	DBInfo          DBInfo `json:"dbinfo"`
+}
+
+// DBInfo holds the nested database details from "ddev describe -j".
+type DBInfo struct {
+	DatabaseType    string `json:"database_type"`
+	DatabaseVersion string `json:"database_version"`
 }
 
 // ProjectInfo holds parsed output from "ddev list -j" (one entry).
